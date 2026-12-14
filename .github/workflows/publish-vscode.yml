@@ -34,6 +34,8 @@ jobs:
     environment: publish
     permissions:
       contents: read
+      # vsce exchanges this job's OIDC token for a Marketplace publishing token (--oidc below).
+      id-token: write
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
       version: ${{ steps.tag.outputs.version }}
@@ -143,23 +145,42 @@ jobs:
           fi
           echo "::notice::VSIX matches committed marker $MARKER"
 
-      # Publish via the IDEE-maintained composite action (the same publish primitive
-      # salesforcecli/github-workflows' own vscode workflows call). It runs vsce
-      # publish --skip-duplicate on the file we hand it, plus audit logging + token
-      # masking. It is placed AFTER the SLSA + marker gates above, so we publish
-      # exactly the bytes we verified — the action does not re-fetch or rebuild.
-      # SHA-pinned (SFSS-243); the action is all inline bash (no transitive uses:),
-      # so the pin fully freezes it. dry-run threads the workflow_dispatch input;
-      # the release trigger carries no input, so it defaults to a real publish.
+      # Published inline rather than via the IDEE-maintained publish-vsix composite
+      # action (which only supports PAT-based publishing): the Marketplace's OIDC
+      # trust check keys off job_workflow_ref, which for a nested reusable *workflow*
+      # or composite action always points at the calling repo, not the composite's
+      # own repo -- but it still requires the publish step to run directly in this
+      # job, not delegate through a step that itself isn't the trust boundary. It is
+      # placed AFTER the SLSA + marker gates above, so we publish exactly the bytes we
+      # verified. dry-run threads the workflow_dispatch input; the release trigger
+      # carries no input, so it defaults to a real publish.
       - name: Publish to VS Code Marketplace
-        uses: salesforcecli/github-workflows/.github/actions/vscode/publish-vsix@029fab157f4fa95497bff43f70c2faaf3f0fcf41 # PR #158 merge
-        with:
-          vsix-path: ${{ steps.download.outputs.vsix }}
-          publish-tool: vsce
-          pre-release: 'false'
-          dry-run: ${{ github.event.inputs.dry-run || 'false' }}
         env:
-          VSCE_PERSONAL_ACCESS_TOKEN: ${{ secrets.VSCE_PERSONAL_ACCESS_TOKEN }}
+          VSIX: ${{ steps.download.outputs.vsix }}
+          DRY_RUN: ${{ github.event.inputs.dry-run || 'false' }}
+        run: |
+          set -euo pipefail
+          if [ "$DRY_RUN" = "true" ]; then
+            echo "::notice::DRY RUN — would vsce publish --packagePath $VSIX --oidc --skip-duplicate"
+            exit 0
+          fi
+
+          attempt=1
+          max_attempts=3
+          while true; do
+            echo "::notice::vsce publish attempt ${attempt}/${max_attempts}"
+            if npx @vscode/vsce publish --packagePath "$VSIX" --oidc --skip-duplicate; then
+              echo "::notice::Published to VS Code Marketplace"
+              exit 0
+            fi
+            if [ "$attempt" -ge "$max_attempts" ]; then
+              echo "::error::vsce publish failed after ${max_attempts} attempts"
+              exit 1
+            fi
+            echo "::warning::vsce publish failed; waiting 60s before retry"
+            sleep 60
+            attempt=$((attempt + 1))
+          done
 
   # ---------------------------------------------------------------------------
   # Slack notifications — mirror the salesforcecli/github-workflows guideline

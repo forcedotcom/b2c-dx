@@ -34,6 +34,9 @@ jobs:
     environment: publish
     permissions:
       contents: read
+      # ovsx exchanges this job's OIDC token for a short-lived Open VSX publishing token
+      # (--trusted-publishing below) -- without this, there is no token to exchange.
+      id-token: write
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
       version: ${{ steps.tag.outputs.version }}
@@ -143,23 +146,40 @@ jobs:
           fi
           echo "::notice::VSIX matches committed marker $MARKER"
 
-      # Publish via the IDEE-maintained composite action (the same publish primitive
-      # salesforcecli/github-workflows' own vscode workflows call). It runs ovsx
-      # publish --skip-duplicate on the file we hand it, plus audit logging + token
-      # masking. It is placed AFTER the SLSA + marker gates above, so we publish
-      # exactly the bytes we verified — the action does not re-fetch or rebuild.
-      # SHA-pinned (SFSS-243); the action is all inline bash (no transitive uses:),
-      # so the pin fully freezes it. dry-run threads the workflow_dispatch input;
-      # the release trigger carries no input, so it defaults to a real publish.
+      # Published inline rather than via the IDEE-maintained publish-vsix composite
+      # action (which only supports PAT-based publishing): Open VSX's OIDC trust
+      # check requires the publish step to run directly in this job, same constraint
+      # as vsce's --oidc flag on publish-vscode.yml. It is placed AFTER the SLSA +
+      # marker gates above, so we publish exactly the bytes we verified. dry-run
+      # threads the workflow_dispatch input; the release trigger carries no input,
+      # so it defaults to a real publish.
       - name: Publish to Open VSX Registry
-        uses: salesforcecli/github-workflows/.github/actions/vscode/publish-vsix@029fab157f4fa95497bff43f70c2faaf3f0fcf41 # PR #158 merge
-        with:
-          vsix-path: ${{ steps.download.outputs.vsix }}
-          publish-tool: ovsx
-          pre-release: 'false'
-          dry-run: ${{ github.event.inputs.dry-run || 'false' }}
         env:
-          OVSX_PAT: ${{ secrets.IDEE_OVSX_PAT }}
+          VSIX: ${{ steps.download.outputs.vsix }}
+          DRY_RUN: ${{ github.event.inputs.dry-run || 'false' }}
+        run: |
+          set -euo pipefail
+          if [ "$DRY_RUN" = "true" ]; then
+            echo "::notice::DRY RUN — would ovsx publish $VSIX --trusted-publishing --skip-duplicate"
+            exit 0
+          fi
+
+          attempt=1
+          max_attempts=3
+          while true; do
+            echo "::notice::ovsx publish attempt ${attempt}/${max_attempts}"
+            if npx ovsx publish "$VSIX" --trusted-publishing --skip-duplicate; then
+              echo "::notice::Published to Open VSX Registry"
+              exit 0
+            fi
+            if [ "$attempt" -ge "$max_attempts" ]; then
+              echo "::error::ovsx publish failed after ${max_attempts} attempts"
+              exit 1
+            fi
+            echo "::warning::ovsx publish failed; waiting 60s before retry"
+            sleep 60
+            attempt=$((attempt + 1))
+          done
 
   # ---------------------------------------------------------------------------
   # Slack notifications — mirror the salesforcecli/github-workflows guideline
