@@ -1,7 +1,7 @@
 {
-  "version": "1.12.0",
-  "monorepoTag": "b2c-vs-extension@1.12.0",
+  "version": "1.13.1",
+  "monorepoTag": "b2c-vs-extension@1.13.1",
   "monorepoRepo": "SalesforceCommerceCloud/b2c-developer-tooling",
-  "monorepoReleaseUrl": "https://github.com/SalesforceCommerceCloud/b2c-developer-tooling/releases/tag/b2c-vs-extension@1.12.0",
-  "vsixSha256": "2e57e9c1f6e30b129a67db4461bb790158f2ab8abe0dd83c06a2797279b5a127"
+  "monorepoReleaseUrl": "https://github.com/SalesforceCommerceCloud/b2c-developer-tooling/releases/tag/b2c-vs-extension@1.13.1",
+  "vsixSha256": "31c87a80921cbe1edc3c95fc5b229911c18a8d1006e8e3ec36e54626ae4a7c62"
 }
